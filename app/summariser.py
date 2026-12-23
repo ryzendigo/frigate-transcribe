@@ -6,6 +6,7 @@ import datetime as dt
 import logging
 import os
 import re
+import time
 from typing import Iterable, Sequence
 
 import httpx
@@ -99,14 +100,21 @@ def _call_gemini(prompt: str) -> str:
         raise RuntimeError("GEMINI_API_KEY not set")
     url = (
         f"https://generativelanguage.googleapis.com/v1beta/models/"
-        f"{GEMINI_MODEL}:generateContent?key={GEMINI_API_KEY}"
+        f"{GEMINI_MODEL}:generateContent"
     )
+    # Key goes in a header so it never shows up in logged URLs or tracebacks.
+    headers = {"x-goog-api-key": GEMINI_API_KEY}
     payload = {
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {"temperature": 0.3, "maxOutputTokens": 2048},
     }
     with httpx.Client(timeout=180.0) as c:
-        r = c.post(url, json=payload)
+        for attempt in range(4):
+            r = c.post(url, json=payload, headers=headers)
+            if r.status_code in (429, 500, 502, 503, 504) and attempt < 3:
+                time.sleep(10 * (attempt + 1))
+                continue
+            break
         r.raise_for_status()
         data = r.json()
     try:
